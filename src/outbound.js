@@ -10,9 +10,19 @@ const storage = require('./storage');
 const bus = new EventEmitter();
 const items = new Map();
 const indexPath = path.join(cfg.STAGED_DIR, 'index.json');
+
+function resolveMime(name, mimeType) {
+  const byName = storage.mimeFromName(name);
+  if (byName !== 'application/octet-stream') return byName;
+  return mimeType || 'application/octet-stream';
+}
+
 try {
   for (const item of JSON.parse(fs.readFileSync(indexPath, 'utf8'))) {
-    if (storage.isInside(cfg.STAGED_DIR, item.path) && fs.existsSync(item.path)) items.set(item.id, item);
+    if (storage.isInside(cfg.STAGED_DIR, item.path) && fs.existsSync(item.path)) {
+      item.mimeType = resolveMime(item.name, item.mimeType);
+      items.set(item.id, item);
+    }
   }
 } catch { /* first launch */ }
 
@@ -75,9 +85,7 @@ function stage({ name: rawName, stream, size = null, mimeType = '' }) {
         reject(new Error('Dosya eksik alindi'));
         return;
       }
-      const resolvedMime = mimeType && mimeType !== 'application/octet-stream'
-        ? mimeType
-        : storage.mimeFromName(name);
+      const resolvedMime = resolveMime(name, mimeType);
       const item = {
         id,
         name,
@@ -116,7 +124,9 @@ function toPublic(item) {
 }
 
 function list() {
-  return Array.from(items.values()).map(toPublic);
+  return Array.from(items.values())
+    .sort((a, b) => (b.stagedAt || 0) - (a.stagedAt || 0))
+    .map(toPublic);
 }
 
 function get(id) {
