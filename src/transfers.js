@@ -108,7 +108,10 @@ function begin({ id, total, from }) {
 }
 
 function list() {
-  return recent.map(snapshot);
+  return recent
+    .slice()
+    .sort((a, b) => (b.endedAt || b.startedAt || 0) - (a.endedAt || a.startedAt || 0))
+    .map(snapshot);
 }
 
 function restoreFiles(dir) {
@@ -144,4 +147,28 @@ function clear() {
   bus.emit('history-cleared');
 }
 
-module.exports = { begin, list, bus, restoreFiles, clear };
+function remove(id) {
+  const index = recent.findIndex(t => t.id === id && t.state !== 'active');
+  if (index === -1) return false;
+  const [removed] = recent.splice(index, 1);
+  if (cfg.RESTORE_DROP_FILES && removed.files) {
+    for (const f of removed.files) {
+      try {
+        if (f.path && fs.existsSync(f.path)) {
+          const stat = fs.statSync(f.path);
+          ignored[f.path] = `${stat.size}:${stat.mtimeMs}`;
+        }
+      } catch {}
+    }
+    try {
+      fs.mkdirSync(cfg.DATA_DIR, { recursive: true });
+      fs.writeFileSync(`${ignoredPath}.tmp`, JSON.stringify(ignored));
+      fs.renameSync(`${ignoredPath}.tmp`, ignoredPath);
+    } catch {}
+  }
+  persist();
+  bus.emit('history-cleared');
+  return true;
+}
+
+module.exports = { begin, list, bus, restoreFiles, clear, remove };
