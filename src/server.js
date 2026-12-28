@@ -483,6 +483,12 @@ const server = http.createServer(async (req, res) => {
       transfers.clear();
       return sendJson(res, 200, { ok: true });
     }
+    if (p === '/api/transfers/remove' && req.method === 'POST') {
+      if (!isDesktopRequest(req) && !tokenMatches(state.token, url.searchParams.get('t'))) return sendJson(res, 401, { ok: false });
+      const body = await readJsonBody(req);
+      if (body.id && transfers.remove(body.id)) return sendJson(res, 200, { ok: true });
+      return sendJson(res, 400, { ok: false, error: 'Kayit bulunamadi' });
+    }
     if (p === '/api/clipboard/clear' && req.method === 'POST') {
       if (!isDesktopRequest(req) && !tokenMatches(state.token, url.searchParams.get('t'))) return sendJson(res, 401, { ok: false });
       clipboard.clear();
@@ -633,24 +639,121 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (p.startsWith('/api/outbound/download/') && req.method === 'GET') {
+    if (p === '/api/outbound/menu' && req.method === 'GET') {
       const tokenOk = tokenMatches(state.token, url.searchParams.get('t'));
       if (!isDesktopRequest(req) && !tokenOk) return sendJson(res, 401, { ok: false });
-      const id = p.slice('/api/outbound/download/'.length);
+      const host = req.headers.host || `${getLanIp()}:${cfg.PORT}`;
+      const menu = {};
+      const counts = {};
+      for (const item of outbound.list()) {
+        const sizeLabel = item.size >= 1048576
+          ? `${(item.size / 1048576).toFixed(1)} MB`
+          : item.size >= 1024
+            ? `${Math.round(item.size / 1024)} KB`
+            : `${item.size} B`;
+        const baseKey = `${item.name} (${sizeLabel})`;
+        counts[baseKey] = (counts[baseKey] || 0) + 1;
+        const key = counts[baseKey] > 1 ? `${baseKey} #${counts[baseKey]}` : baseKey;
+        menu[key] = `http://${host}/api/outbound/download/${encodeURIComponent(item.id)}/${encodeURIComponent(item.name)}?t=${encodeURIComponent(state.token)}`;
+      }
+      return sendJson(res, 200, menu);
+    }
+
+    if (p === '/api/outbound/latest' && (req.method === 'GET' || req.method === 'HEAD')) {
+      const tokenOk = tokenMatches(state.token, url.searchParams.get('t'));
+      if (!isDesktopRequest(req) && !tokenOk) return sendJson(res, 401, { ok: false });
+      const latest = outbound.list()[0];
+      const file = latest && outbound.get(latest.id);
+      if (!file || !fs.existsSync(file.path)) {
+        return sendJson(res, 404, { ok: false, error: 'Hazır dosya yok' });
+      }
+      const encoded = encodeURIComponent(file.name);
+      const byName = storage.mimeFromName(file.name);
+      const mimeType = byName !== 'application/octet-stream'
+        ? byName
+        : (file.mimeType || 'application/octet-stream');
+      res.writeHead(200, {
+        'Content-Type': mimeType,
+        'Content-Length': file.size,
+        'Accept-Ranges': 'bytes',
+        'Content-Disposition': `attachment; filename="${encoded}"; filename*=UTF-8''${encoded}`,
+        'Cache-Control': 'no-store',
+      });
+      if (req.method === 'HEAD') {
+        res.end();
+        return undefined;
+      }
+      fs.createReadStream(file.path).pipe(res);
+      broadcastSse('toast', `Dosya indirildi: ${file.name}`);
+      log(`Dosya indirildi (${clientLabel(req)}): ${file.name}`);
+      return undefined;
+    }
+
+    if (p.startsWith('/api/outbound/download/') && (req.method === 'GET' || req.method === 'HEAD')) {
+      const tokenOk = tokenMatches(state.token, url.searchParams.get('t'));
+      if (!isDesktopRequest(req) && !tokenOk) return sendJson(res, 401, { ok: false });
+      const id = p.slice('/api/outbound/download/'.length).split('/')[0];
       const file = outbound.get(id);
       if (!file || !fs.existsSync(file.path)) {
         return sendJson(res, 404, { ok: false, error: 'Dosya bulunamadı' });
       }
       const encoded = encodeURIComponent(file.name);
-      const mimeType = file.mimeType && file.mimeType !== 'application/octet-stream'
-        ? file.mimeType
-        : storage.mimeFromName(file.name);
+      const byName = storage.mimeFromName(file.name);
+      const mimeType = byName !== 'application/octet-stream'
+        ? byName
+        : (file.mimeType || 'application/octet-stream');
+      const inline = url.searchParams.get('inline') === '1';
+      const disposition = `${inline ? 'inline' : 'attachment'}; filename="${encoded}"; filename*=UTF-8''${encoded}`;
+      const total = file.size;
+      const rangeHeader = req.headers.range;
+      if (rangeHeader && total > 0) {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(String(rangeHeader).trim());
+        if (!match) {
+          res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+          res.end();
+          return undefined;
+        }
+        let start = match[1] ? Number(match[1]) : 0;
+        let end = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
+        if (!match[1] && match[2]) {
+          start = Math.max(0, total - Number(match[2]));
+          end = total - 1;
+        }
+        if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || start >= total || end < start) {
+          res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+          res.end();
+          return undefined;
+        }
+        res.writeHead(206, {
+          'Content-Type': mimeType,
+          'Content-Length': (end - start) + 1,
+          'Content-Range': `bytes ${start}-${end}/${total}`,
+          'Accept-Ranges': 'bytes',
+          'Content-Disposition': disposition,
+          'Cache-Control': 'no-store',
+        });
+        if (req.method === 'HEAD') {
+          res.end();
+          return undefined;
+        }
+        fs.createReadStream(file.path, { start, end }).pipe(res);
+        if (start === 0 && end > 1) {
+          broadcastSse('toast', `Dosya indirildi: ${file.name}`);
+          log(`Dosya indirildi (${clientLabel(req)}): ${file.name}`);
+        }
+        return undefined;
+      }
       res.writeHead(200, {
         'Content-Type': mimeType,
-        'Content-Length': file.size,
-        'Content-Disposition': `attachment; filename="${encoded}"; filename*=UTF-8''${encoded}`,
+        'Content-Length': total,
+        'Accept-Ranges': 'bytes',
+        'Content-Disposition': disposition,
         'Cache-Control': 'no-store',
       });
+      if (req.method === 'HEAD') {
+        res.end();
+        return undefined;
+      }
       fs.createReadStream(file.path).pipe(res);
       broadcastSse('toast', `Dosya indirildi: ${file.name}`);
       log(`Dosya indirildi (${clientLabel(req)}): ${file.name}`);
