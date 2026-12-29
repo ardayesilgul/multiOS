@@ -214,6 +214,7 @@
                 <StackPanel>
                   <TextBlock Text="Uygulama" FontSize="12" Foreground="{DynamicResource Secondary}" Margin="0,0,0,12"/>
                   <CheckBox x:Name="AutoStart" Content="Windows açıldığında başlat" MinHeight="44" VerticalContentAlignment="Center"/>
+                  <CheckBox x:Name="ContextMenu" Content="Sağ tık menüsüne 'iPhone'a gönder' ekle" MinHeight="44" VerticalContentAlignment="Center"/>
                   <CheckBox x:Name="PauseClipboard" Content="Pano paylaşımını duraklat" MinHeight="44" VerticalContentAlignment="Center"/>
                   <TextBlock Text="Duraklatıldığında pano okunmaz ve telefonla paylaşılmaz. Dosya aktarımı devam eder." TextWrapping="Wrap" Foreground="{DynamicResource Secondary}" FontSize="12" Margin="0,0,0,10"/>
                   <CheckBox x:Name="DarkTheme" Content="Koyu görünüm" MinHeight="44" VerticalContentAlignment="Center"/>

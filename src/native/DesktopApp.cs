@@ -29,6 +29,7 @@ namespace MultiOS
     public sealed class DesktopApp : Application
     {
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string ContextMenuKey = @"Software\Classes\*\shell\multiOS_Send";
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 };
         readonly HttpClient api;
         readonly HttpClient uploads;
@@ -55,6 +56,11 @@ namespace MultiOS
         [STAThread]
         public static void Main(string[] args)
         {
+            if (args.Length >= 2 && args[0] == "--send-file")
+            {
+                SendFilesFromShell(args.Skip(1).ToArray());
+                return;
+            }
             bool created;
             using (var mutex = new Mutex(true, InstanceName("Desktop"), out created))
             {
@@ -102,6 +108,7 @@ namespace MultiOS
             loadingSettings = true;
             Control<CheckBox>("DarkTheme").IsChecked = dark;
             Control<CheckBox>("AutoStart").IsChecked = IsAutoStart();
+            Control<CheckBox>("ContextMenu").IsChecked = IsContextMenuEnabled();
             loadingSettings = false;
             timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             timer.Tick += async (s, e) => {
@@ -143,9 +150,10 @@ namespace MultiOS
                         if (!Control<Button>("ClearReceived").IsEnabled) throw new Exception("Received history cannot be cleared");
                         var receivedRow = Control<StackPanel>("ReceiveList").Children.OfType<Grid>().First();
                         var fileActions = (StackPanel)receivedRow.Children[2];
-                        if (receivedRow.ContextMenu != null || fileActions.Children.Count != 2 ||
+                        if (receivedRow.ContextMenu != null || fileActions.Children.Count != 3 ||
                             ((Button)fileActions.Children[0]).Content.ToString() != "Aç" ||
-                            ((Button)fileActions.Children[1]).Content.ToString() != "Konumu aç")
+                            ((Button)fileActions.Children[1]).Content.ToString() != "Konumu aç" ||
+                            ((Button)fileActions.Children[2]).Content.ToString() != "Kaldır")
                             throw new Exception("Received file actions are not inline");
                         ShowMain();
                         Control<Button>("NavSend").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -327,6 +335,13 @@ namespace MultiOS
                     }
                 } catch (Exception ex) { Feedback(ex.Message); Control<CheckBox>("AutoStart").IsChecked = IsAutoStart(); }
             };
+            Control<CheckBox>("ContextMenu").Click += (s, e) => {
+                try {
+                    bool enable = Control<CheckBox>("ContextMenu").IsChecked == true;
+                    SetContextMenu(enable);
+                    Feedback(enable ? "Sağ tık menüsüne eklendi" : "Sağ tık menüsünden kaldırıldı");
+                } catch (Exception ex) { Feedback(ex.Message); Control<CheckBox>("ContextMenu").IsChecked = IsContextMenuEnabled(); }
+            };
         }
 
         async Task CheckConnection()
@@ -384,6 +399,55 @@ namespace MultiOS
             catch (Exception e) { Feedback("Ayar kaydedilemedi: " + e.Message); }
         }
         bool IsAutoStart() { using (var key = Registry.CurrentUser.OpenSubKey(RunKey)) return key != null && key.GetValue("multiOS") != null; }
+        bool IsContextMenuEnabled() { using (var key = Registry.CurrentUser.OpenSubKey(ContextMenuKey)) return key != null; }
+        void SetContextMenu(bool enabled)
+        {
+            if (!enabled) { Registry.CurrentUser.DeleteSubKeyTree(ContextMenuKey, false); return; }
+            string exe = Process.GetCurrentProcess().MainModule.FileName;
+            string appIcon = Path.Combine(root, "assets", "multios.ico");
+            using (var key = Registry.CurrentUser.CreateSubKey(ContextMenuKey)) {
+                key.SetValue("", "multiOS ile iPhone'a gönder");
+                key.SetValue("Icon", File.Exists(appIcon) ? appIcon : exe);
+                using (var cmd = key.CreateSubKey("command"))
+                    cmd.SetValue("", "\"" + exe + "\" --send-file \"%1\"");
+            }
+        }
+
+        static void SendFilesFromShell(string[] rawPaths)
+        {
+            var files = rawPaths.Where(File.Exists).ToArray();
+            if (files.Length == 0) return;
+            int port;
+            if (!int.TryParse(Environment.GetEnvironmentVariable("MULTIOS_PORT"), out port)) port = 5050;
+            using (var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = new Uri("http://127.0.0.1:" + port), Timeout = TimeSpan.FromMinutes(30) }) {
+                bool ready = false;
+                try { ready = client.GetAsync("/api/status").GetAwaiter().GetResult().IsSuccessStatusCode; } catch { }
+                if (!ready) {
+                    try {
+                        Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName, "--silent") { UseShellExecute = false });
+                        for (int i = 0; i < 32; i++) {
+                            Thread.Sleep(250);
+                            try { if (client.GetAsync("/api/status").GetAwaiter().GetResult().IsSuccessStatusCode) { ready = true; break; } } catch { }
+                        }
+                    } catch { }
+                }
+                if (!ready) {
+                    MessageBox.Show("multiOS arka plan servisine ulaşılamadı.", "multiOS", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                foreach (string file in files) {
+                    try {
+                        using (var form = new MultipartFormDataContent())
+                        using (var stream = File.OpenRead(file)) {
+                            form.Add(new StreamContent(stream), "file", Path.GetFileName(file));
+                            client.PostAsync("/api/outbound/stage", form).GetAwaiter().GetResult().EnsureSuccessStatusCode();
+                        }
+                    } catch (Exception ex) {
+                        MessageBox.Show("Gönderilemedi: " + Path.GetFileName(file) + "\n" + ex.Message, "multiOS", MessageBoxButton.OK, MessageBoxImage.Error);
+                    }
+                }
+            }
+        }
 
         void SelectPage(string next)
         {
@@ -421,7 +485,7 @@ namespace MultiOS
             window.Resources["ScrollThumb"] = Brush(dark ? "#818188" : "#9999A1");
             dropActive = true; SetDropActive(false);
             ApplyWindowTheme();
-            foreach (string name in new[] { "AutoStart", "DarkTheme" }) Control<CheckBox>(name).Foreground = window.Foreground;
+            foreach (string name in new[] { "AutoStart", "ContextMenu", "DarkTheme" }) Control<CheckBox>(name).Foreground = window.Foreground;
             receiveSignature = ""; sendSignature = "";
             SelectPage(page);
             if (status != null) RenderLists();
@@ -530,6 +594,7 @@ namespace MultiOS
                 var list = Control<StackPanel>("ReceiveList"); list.Children.Clear();
                 foreach (var t in Rows(status, "transfers")) {
                     if (Str(t, "state") == "done") {
+                        string tid = Str(t, "id");
                         foreach (var f in Rows(t, "files")) {
                             string path = Str(f, "path");
                             var row = FileRow(Str(f, "name"), Bytes(Num(f, "size")) + " · Alındı", "/api/file/thumbnail?path=" + Uri.EscapeDataString(path));
@@ -541,6 +606,7 @@ namespace MultiOS
                             var reveal = ActionButton("Konumu aç", "Dosyayı klasörde göster", async () => await Post("/api/reveal", new { path = path }));
                             reveal.IsEnabled = exists;
                             actions.Children.Add(reveal);
+                            actions.Children.Add(ActionButton("Kaldır", "Geçmişten kaldır; dosya korunur", async () => await Post("/api/transfers/remove", new { id = tid })));
                             list.Children.Add(row);
                         }
                     } else {
