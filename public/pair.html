@@ -435,10 +435,10 @@
     justify-content: space-between;
     gap: 12px;
     animation: enter 420ms var(--spring) both;
-    background: transparent;
-    border: 0;
-    border-radius: 0;
-    padding: 12px 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 12px;
     box-shadow: none;
   }
   .phone-outbound-thumb {
@@ -447,24 +447,31 @@
     object-fit: cover;
     border: 1px solid var(--border);
     flex-shrink: 0;
-    background: var(--surface);
-    border-radius: 8px;
+    background: var(--raise);
+    border-radius: 10px;
   }
   .phone-outbound-dl {
-    padding: 8px 16px;
-    font-size: 13.5px;
+    padding: 0 14px;
+    font-size: 13px;
     font-weight: 600;
+    letter-spacing: -0.01em;
     flex-shrink: 0;
+    white-space: nowrap;
     text-decoration: none;
-    transition: transform 320ms var(--spring);
-    background: var(--surface);
+    transition: transform 220ms var(--spring), background 160ms ease;
+    background: rgba(0, 113, 227, 0.12);
     color: var(--accent);
     min-width: 64px;
-    min-height: 44px;
-    border-radius: 8px;
-    display: flex;
+    height: 34px;
+    border-radius: 999px;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
+  }
+  @media (prefers-color-scheme: dark) {
+    .phone-outbound-dl {
+      background: rgba(10, 132, 255, 0.18);
+    }
   }
   .urlbox {
     margin-top: 12px;
@@ -720,6 +727,85 @@
   #outboundEmpty {
     padding: 4px 0;
   }
+  .swipe-row {
+    position: relative;
+    overflow: hidden;
+    border-radius: 14px;
+  }
+  .swipe-row.swipe-history {
+    border-radius: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .swipe-bg {
+    position: absolute;
+    inset: 0;
+    background: #ff3b30;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    padding-left: 18px;
+    user-select: none;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+  .swipe-row.swiping .swipe-bg {
+    opacity: 1;
+  }
+  .swipe-surface {
+    position: relative;
+    z-index: 1;
+    touch-action: pan-y;
+    will-change: transform;
+    transition: transform 0.22s ease, opacity 0.2s ease;
+  }
+  .swipe-history .swipe-surface {
+    background: var(--surface);
+    padding: 12px 4px;
+  }
+  header {
+    position: relative;
+  }
+  .refresh-btn {
+    position: absolute;
+    right: 0;
+    top: 34px;
+    width: 38px;
+    height: 38px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 220ms var(--spring), border-color 200ms ease, color 200ms ease, background 200ms ease;
+  }
+  .refresh-btn:active {
+    transform: scale(0.9);
+  }
+  .refresh-btn svg {
+    width: 18px;
+    height: 18px;
+    display: block;
+    transition: transform 520ms var(--spring);
+  }
+  .refresh-btn.spinning svg {
+    animation: spinRefresh 700ms cubic-bezier(0.4, 0.1, 0.2, 1) infinite;
+  }
+  .refresh-btn.done {
+    color: var(--ok);
+    border-color: rgba(48, 209, 88, 0.45);
+  }
+  @keyframes spinRefresh {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
   @media(max-width:350px) {
     body {
       padding-left: 16px;
@@ -733,6 +819,12 @@
     <span class="app" style="gap:0;font-size:22px"><span style="font-weight:400">multi</span><b style="font-weight:700">OS</b></span>
     <h1>{{PC_NAME}}</h1>
     <div class="conn" id="conn"><i></i><span id="connText">Bağlantı kontrol ediliyor</span></div>
+    <button type="button" class="refresh-btn" id="refreshAll" aria-label="Yenile" title="Yenile">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+        <polyline points="21 3 21 9 15 9"/>
+      </svg>
+    </button>
   </header>
 
   <nav class="quick-nav" aria-label="Sayfa bölümleri"><a href="#sendSection">Dosyalar</a><a href="#clipboardSection">Pano</a></nav>
@@ -830,6 +922,7 @@
             <span>Değer</span><code>Tekrarlanan Öğe</code>
           </div>
         </li>
+        <li>Ana ekrandan tek tıkla video/fotoğraf kaydetmek için yeni kestirme açıp adını <b>multiOS Galeriye Kaydet</b> yapın: <b>URL’nin İçeriğini Al</b> (URL: <b>Kestirme Girdisi</b>) ardından <b>Fotoğraf Albümüne Kaydet</b> (Son Kaydedilenler) ekleyin.</li>
       </ol>
     </details>
   </section>
@@ -843,6 +936,59 @@
   const URLS = { host: '{{UPLOAD_HOST}}', ip: '{{UPLOAD_IP}}' };
   const INITIAL_OUTBOUND = {{INITIAL_OUTBOUND}} || [];
   const $ = (id) => document.getElementById(id);
+  function attachSwipeDelete(surface, onDelete) {
+    let startX = 0, startY = 0, dx = 0, swiping = false, lockedY = false;
+    surface.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1 || pairingRevoked) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      dx = 0; swiping = false; lockedY = false;
+    }, { passive: true });
+    surface.addEventListener('touchmove', (e) => {
+      if (lockedY || e.touches.length !== 1 || pairingRevoked) return;
+      const curX = e.touches[0].clientX - startX;
+      const curY = e.touches[0].clientY - startY;
+      if (!swiping) {
+        if (Math.abs(curY) > 10 && Math.abs(curY) > Math.abs(curX)) { lockedY = true; return; }
+        if (curX > 12 && curX > Math.abs(curY)) {
+          swiping = true;
+          surface.style.transition = 'none';
+          if (surface.parentElement) surface.parentElement.classList.add('swiping');
+        }
+        else return;
+      }
+      e.preventDefault();
+      dx = Math.max(0, Math.min(curX, 150));
+      surface.style.transform = 'translateX(' + dx + 'px)';
+    }, { passive: false });
+    const finish = () => {
+      if (!swiping) return;
+      swiping = false;
+      surface.style.transition = 'transform 0.22s ease, opacity 0.2s ease';
+      if (dx >= 78) {
+        surface.style.transform = 'translateX(105%)';
+        surface.style.opacity = '0';
+        setTimeout(() => onDelete(), 180);
+      } else {
+        surface.style.transform = 'translateX(0)';
+        if (surface.parentElement) surface.parentElement.classList.remove('swiping');
+      }
+    };
+    surface.addEventListener('touchend', finish);
+    surface.addEventListener('touchcancel', finish);
+  }
+
+  async function removeSingleItem(route, id, refresh) {
+    try {
+      const r = await fetch(route + '?t=' + encodeURIComponent(TOKEN), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      if (r.ok) await refresh();
+    } catch {}
+  }
+
   async function fetchHistory() {
     try {
       const response = await fetch('/api/transfers?t=' + encodeURIComponent(TOKEN), { cache: 'no-store' });
@@ -850,10 +996,16 @@
       const data = await response.json();
       const list = $('transferHistory'); list.replaceChildren();
       for (const transfer of data.transfers) {
-        const row = document.createElement('div'); row.style.cssText = 'padding:12px 0;border-bottom:1px solid var(--border);font-size:14px;overflow-wrap:anywhere';
+        const wrap = document.createElement('div'); wrap.className = 'swipe-row swipe-history';
+        const bg = document.createElement('div'); bg.className = 'swipe-bg'; bg.textContent = 'Sil';
+        const row = document.createElement('div'); row.className = 'swipe-surface'; row.style.cssText = 'font-size:14px;overflow-wrap:anywhere';
         const title = document.createElement('div'); title.textContent = transfer.names.join(', ') || 'Dosya aktarımı';
         const meta = document.createElement('div'); meta.style.cssText = 'font-size:12px;color:var(--muted);margin-top:4px'; meta.textContent = transfer.state === 'done' ? 'Bilgisayara kaydedildi' : transfer.state === 'active' ? 'Gönderiliyor' : 'Gönderilemedi';
-        row.append(title, meta); list.append(row);
+        row.append(title, meta);
+        if (transfer.state !== 'active') {
+          attachSwipeDelete(row, () => removeSingleItem('/api/transfers/remove', transfer.id, fetchHistory));
+        }
+        wrap.append(bg, row); list.append(wrap);
       }
       if (!data.transfers.length) list.textContent = 'Geçmiş boş';
     } catch {}
@@ -873,6 +1025,21 @@
   });
   $('clearOutbound').onclick = () => clearRecord('/api/outbound/clear', $('clearOutbound'), fetchOutbound);
   $('clearClipboard').onclick = () => clearRecord('/api/clipboard/clear', $('clearClipboard'), async () => { await fetchClipboard(); clipboardFeedback('Pano kaydı temizlendi. Windows panosu korundu.', 'success'); });
+  $('refreshAll').onclick = async () => {
+    const btn = $('refreshAll');
+    if (btn.classList.contains('spinning')) return;
+    btn.classList.remove('done');
+    btn.classList.add('spinning');
+    const minSpin = new Promise(r => setTimeout(r, 420));
+    try {
+      await Promise.all([fetchOutbound(), fetchClipboard(), fetchHistory(), minSpin]);
+      btn.classList.remove('spinning');
+      btn.classList.add('done');
+      setTimeout(() => btn.classList.remove('done'), 700);
+    } catch {
+      btn.classList.remove('spinning');
+    }
+  };
   let mode = 'host';
   let wakeLock = null;
 
@@ -1016,6 +1183,20 @@
     } catch {}
   }
 
+  const isIosStandalone = window.navigator.standalone === true;
+  const SAVE_SHORTCUT_NAME = 'multiOS Galeriye Kaydet';
+
+  function isGalleryMedia(file) {
+    const mime = String((file && file.mimeType) || '').toLowerCase();
+    if (mime.startsWith('video/') || mime.startsWith('image/')) return true;
+    return /\.(mp4|mov|m4v|webm|jpe?g|png|heic|heif|gif|webp)$/i.test(String((file && file.name) || ''));
+  }
+
+  function shortcutSaveHref(relativeUrl) {
+    const fullUrl = new URL(relativeUrl, window.location.origin).href;
+    return 'shortcuts://run-shortcut?name=' + encodeURIComponent(SAVE_SHORTCUT_NAME) + '&input=text&text=' + encodeURIComponent(fullUrl);
+  }
+
   function renderOutbound(files) {
     if (pairingRevoked) return;
     const feed = $('phoneOutboundFeed');
@@ -1023,7 +1204,9 @@
     $('outboundEmpty').hidden = files.length > 0;
     $('clearOutbound').disabled = !files.length;
     for (const file of files) {
-      const card = document.createElement('div'); card.className = 'phone-outbound-card';
+      const wrap = document.createElement('div'); wrap.className = 'swipe-row';
+      const bg = document.createElement('div'); bg.className = 'swipe-bg'; bg.textContent = 'Sil';
+      const card = document.createElement('div'); card.className = 'phone-outbound-card swipe-surface';
       const image = document.createElement('img'); image.className = 'phone-outbound-thumb'; image.alt = '';
       image.src = file.thumbnailUrl + '?t=' + encodeURIComponent(TOKEN);
       image.onerror = () => { image.style.display = 'none'; };
@@ -1031,10 +1214,24 @@
       const name = document.createElement('span'); name.className = 'phone-outbound-name'; name.textContent = file.name;
       const meta = document.createElement('span'); meta.className = 'phone-outbound-meta'; meta.textContent = fmt(file.size) + ' · İndirmeye hazır';
       info.append(name, meta);
-      const download = document.createElement('a'); download.className = 'phone-outbound-dl'; download.textContent = 'İndir';
-      download.href = '/api/outbound/download/' + encodeURIComponent(file.id) + '?t=' + encodeURIComponent(TOKEN);
-      download.download = file.name;
-      card.append(image, info, download); feed.append(card);
+      const download = document.createElement('a'); download.className = 'phone-outbound-dl';
+      const baseHref = '/api/outbound/download/' + encodeURIComponent(file.id) + '/' + encodeURIComponent(file.name) + '?t=' + encodeURIComponent(TOKEN);
+      if (isIosStandalone && isGalleryMedia(file)) {
+        download.textContent = 'Galeriye kaydet';
+        download.href = shortcutSaveHref(baseHref);
+      } else if (isIosStandalone) {
+        download.textContent = 'Aç';
+        download.href = baseHref + '&inline=1';
+        download.target = '_blank';
+        download.rel = 'noopener';
+      } else {
+        download.textContent = 'İndir';
+        download.href = baseHref;
+        download.download = file.name;
+      }
+      card.append(image, info, download);
+      attachSwipeDelete(card, () => removeSingleItem('/api/outbound/remove', file.id, fetchOutbound));
+      wrap.append(bg, card); feed.append(wrap);
     }
   }
 
@@ -1088,6 +1285,12 @@
     if (hasImage) {
       const url = '/api/clipboard/image?t=' + encodeURIComponent(TOKEN) + '&ts=' + (item.ts || Date.now());
       $('phoneClipThumb').src = url; $('phoneClipDownload').href = url;
+      if (isIosStandalone) {
+        $('phoneClipDownload').removeAttribute('download');
+        $('phoneClipDownload').removeAttribute('target');
+        $('phoneClipDownload').href = shortcutSaveHref(url);
+        $('phoneClipDownload').textContent = 'Galeriye kaydet';
+      }
       const details = [];
       if (item.width && item.height) details.push(item.width + ' × ' + item.height + ' px');
       if (item.size) details.push(fmt(item.size));
