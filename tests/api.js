@@ -295,5 +295,64 @@ async function foreign(url, method = 'GET', body = '') {
       assert.equal(await dl.text(), body);
     }
   });
+  await test('outbound download supports inline mode and HTTP byte ranges for iOS video playback', async () => {
+    const payload = '0123456789abcdef';
+    const staged = await request('/api/outbound/stage?name=klip.mp4', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: payload,
+    });
+    const item = staged.files[0];
+    assert.equal(item.mimeType, 'video/mp4');
+    const inlineRes = await fetch(base + '/api/outbound/download/' + item.id + '/klip.mp4?t=' + token + '&inline=1');
+    assert.equal(inlineRes.status, 200);
+    assert.equal(inlineRes.headers.get('content-type'), 'video/mp4');
+    assert.equal(inlineRes.headers.get('accept-ranges'), 'bytes');
+    assert.ok(inlineRes.headers.get('content-disposition').startsWith('inline;'));
+    assert.equal(await inlineRes.text(), payload);
+
+    const rangeRes = await fetch(base + '/api/outbound/download/' + item.id + '?t=' + token + '&inline=1', {
+      headers: { Range: 'bytes=0-1' },
+    });
+    assert.equal(rangeRes.status, 206);
+    assert.equal(rangeRes.headers.get('content-range'), 'bytes 0-1/16');
+    assert.equal(await rangeRes.text(), '01');
+
+    const badRange = await fetch(base + '/api/outbound/download/' + item.id + '?t=' + token, {
+      headers: { Range: 'bytes=999-1000' },
+    });
+    assert.equal(badRange.status, 416);
+  });
+  await test('outbound lists newest first and single received transfer can be removed without deleting file', async () => {
+    await request('/api/outbound/clear?t=' + token, { method: 'POST' });
+    await request('/api/outbound/stage?name=ilk.txt', { method: 'POST', body: '1' });
+    await delay(15);
+    await request('/api/outbound/stage?name=son.txt', { method: 'POST', body: '2' });
+    const outList = (await request('/api/outbound?t=' + token)).files;
+    assert.equal(outList[0].name, 'son.txt');
+    assert.equal(outList[1].name, 'ilk.txt');
+    const latestRes = await fetch(base + '/api/outbound/latest?t=' + token);
+    assert.equal(latestRes.status, 200);
+    assert.equal(await latestRes.text(), '2');
+    const menu = await request('/api/outbound/menu?t=' + token);
+    const menuKeys = Object.keys(menu);
+    assert.ok(menuKeys[0].startsWith('son.txt'));
+    assert.ok(menu[menuKeys[0]].includes('/api/outbound/download/'));
+
+    const up = await request('/api/upload?name=tek-sil.txt&t=' + token, { method: 'POST', body: 'korunacak' });
+    const dropDir = (await request('/api/status')).dropDir;
+    const savedPath = path.join(dropDir, up.files[0].name);
+    const before = (await request('/api/transfers?t=' + token)).transfers;
+    const target = before.find(t => t.names.includes('tek-sil.txt'));
+    assert.ok(target);
+    await request('/api/transfers/remove?t=' + token, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: target.id }),
+    });
+    const after = (await request('/api/transfers?t=' + token)).transfers;
+    assert.ok(!after.some(t => t.id === target.id));
+    assert.equal(fs.existsSync(savedPath), true);
+  });
   console.log('All checks passed. Test data: ' + testDir);
 })().catch(e => { console.error(e); process.exitCode = 1; }).finally(stop);
