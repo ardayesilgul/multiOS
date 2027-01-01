@@ -12,7 +12,7 @@ namespace MultiOS
     static class Launcher
     {
         private const string AppName = "multiOS";
-        private const string AppVersion = "0.3.2";
+        private const string AppVersion = "0.3.3";
 
         [STAThread]
         static void Main(string[] args)
